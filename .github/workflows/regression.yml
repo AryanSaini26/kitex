@@ -33,11 +33,13 @@ jobs:
           go vet ./pkg/loadbalance/...
       - name: Full tests
         if: always()
-        run: go test -count=1 ./... > /tmp/unit 2>&1 || { grep -E "^(FAIL|--- FAIL|panic:|# )" /tmp/unit | tail -35; exit 1; }
+        run: |
+          go test -count=1 ./... > /tmp/unit 2>&1 || { grep -E -A 4 "^(FAIL|--- FAIL|panic:|# )" /tmp/unit | tail -35; exit 1; }
       - run: grep -c "^ok" /tmp/unit
       - name: Race tests
         if: always()
-        run: go test -race -count=1 ./... > /tmp/race 2>&1 || { grep -E '^(FAIL|--- FAIL|panic:|# |WARNING: DATA)' /tmp/race | tail -35; exit 1; }
+        run: |
+          go test -race -count=1 ./... > /tmp/race 2>&1 || { grep -E -A 4 '^(FAIL|--- FAIL|panic:|# |WARNING: DATA)' /tmp/race | tail -35; exit 1; }
       - run: grep -c '^ok' /tmp/race
       - uses: golangci/golangci-lint-action@v8
         if: always()
@@ -71,5 +73,6 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version: "1.26.x"
-      - run: go test -bench=. -benchmem -run=none ./... -benchtime=100ms > /tmp/bench 2>&1 || { tail -20 /tmp/bench; exit 1; }
+      - run: |
+          go test -bench=. -benchmem -run=none ./... -benchtime=100ms > /tmp/bench 2>&1 || { tail -20 /tmp/bench; exit 1; }
       - run: grep -c '^Benchmark' /tmp/bench
