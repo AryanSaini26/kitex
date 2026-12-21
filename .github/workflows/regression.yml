@@ -1,0 +1,53 @@
+name: RPC integration and code generation
+on: [push]
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        source: [patch, original]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.26.x"
+      - name: Run external scenario suite
+        run: |
+          if [ "${{ matrix.source }}" = original ]; then git checkout 7cbec7025a4edcb81b428915fe3e46a858ae1de4 -- pkg/loadbalance/weighted_balancer.go pkg/loadbalance/weighted_balancer_test.go; fi
+          git clone -q https://github.com/cloudwego/kitex-tests.git "$RUNNER_TEMP/kitex-tests"
+          cd "$RUNNER_TEMP/kitex-tests"
+          git checkout 8d008a5a9e5b7cf53e5b682d7a5febaca948da75
+          KITEX_TOOL_USE_PROTOC=0 ./run.sh "$GITHUB_WORKSPACE" > /tmp/scenarios 2>&1 || { grep -A 5 -E 'FAIL:|^FAIL[[:space:]]' /tmp/scenarios | head -30; tail -20 /tmp/scenarios; exit 1; }
+          tail -10 /tmp/scenarios
+  codegen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.26.x"
+      - name: Run code generation suite
+        run: |
+          go install github.com/cloudwego/thriftgo@main
+          go install ./tool/cmd/kitex
+          git clone -q https://github.com/cloudwego/kitex-tests.git "$RUNNER_TEMP/kitex-tests"
+          cd "$RUNNER_TEMP/kitex-tests"
+          git checkout 8d008a5a9e5b7cf53e5b682d7a5febaca948da75
+          cd codegen
+          go mod init codegen-test
+          go mod edit -replace=github.com/apache/thrift=github.com/apache/thrift@v0.13.0
+          go mod edit -replace github.com/cloudwego/kitex="$GITHUB_WORKSPACE"
+          go mod edit -replace github.com/cloudwego/kitex/pkg/protocol/bthrift="$GITHUB_WORKSPACE/pkg/protocol/bthrift"
+          go mod tidy
+          bash ./codegen_install_check.sh
+          bash ./codegen_run.sh
