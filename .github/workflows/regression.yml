@@ -1,0 +1,75 @@
+name: Regression and full suite
+on: [push]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.26.x"
+      - name: Reproduce on upstream
+        run: |
+          git checkout 7cbec7025a4edcb81b428915fe3e46a858ae1de4 -- pkg/loadbalance/weighted_balancer.go
+          if go test -run '^TestWeightedBalancer_RebalanceDuringCacheMiss' -count=1 ./pkg/loadbalance >/tmp/before 2>&1; then cat /tmp/before; exit 1; fi
+          tail -40 /tmp/before
+          grep -E '^--- FAIL: TestWeightedBalancer_RebalanceDuringCacheMiss' /tmp/before
+      - name: Verify fix and repeat under race detector
+        if: always()
+        run: |
+          git checkout HEAD -- pkg/loadbalance/weighted_balancer.go
+          go test -race -run '^TestWeightedBalancer_RebalanceDuringCacheMiss' -count=30 ./pkg/loadbalance
+      - name: Formatting and vet
+        if: always()
+        run: |
+          gofmt -d pkg/loadbalance/weighted_balancer.go pkg/loadbalance/weighted_balancer_test.go
+          test -z "$(gofmt -l pkg/loadbalance/weighted_balancer.go pkg/loadbalance/weighted_balancer_test.go)"
+          go vet ./pkg/loadbalance/...
+      - name: Full tests
+        if: always()
+        run: go test -count=1 ./... > /tmp/unit 2>&1 || { grep -E "^(FAIL|--- FAIL|panic:|# )" /tmp/unit | tail -35; exit 1; }
+      - run: grep -c "^ok" /tmp/unit
+      - name: Race tests
+        if: always()
+        run: go test -race -count=1 ./... > /tmp/race 2>&1 || { grep -E '^(FAIL|--- FAIL|panic:|# |WARNING: DATA)' /tmp/race | tail -35; exit 1; }
+      - run: grep -c '^ok' /tmp/race
+      - uses: golangci/golangci-lint-action@v8
+        if: always()
+        with:
+          version: latest
+          args: --new-from-rev=7cbec7025a4edcb81b428915fe3e46a858ae1de4 ./pkg/loadbalance/...
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.26.x"
+      - name: Run external scenario suite
+        run: |
+          git clone -q https://github.com/cloudwego/kitex-tests.git "$RUNNER_TEMP/kitex-tests"
+          cd "$RUNNER_TEMP/kitex-tests"
+          git checkout 8d008a5a9e5b7cf53e5b682d7a5febaca948da75
+          KITEX_TOOL_USE_PROTOC=0 ./run.sh "$GITHUB_WORKSPACE" > /tmp/scenarios 2>&1 || { tail -45 /tmp/scenarios; exit 1; }
+          tail -10 /tmp/scenarios
+  benchmarks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.26.x"
+      - run: go test -bench=. -benchmem -run=none ./... -benchtime=100ms > /tmp/bench 2>&1 || { tail -20 /tmp/bench; exit 1; }
+      - run: grep -c '^Benchmark' /tmp/bench
